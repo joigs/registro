@@ -5,7 +5,12 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="d1cedfe0-07c8-4a63-8640-6217741376ec" name="Changes" comment="">
+      <change afterPath="$PROJECT_DIR$/app/javascript/controllers/clientes_tabs_controller.js" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/app/views/records/_clientes_modulo.html.erb" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/app/views/records/_clientes_tabs.html.erb" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/controllers/records_controller.rb" beforeDir="false" afterPath="$PROJECT_DIR$/app/controllers/records_controller.rb" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/views/records/index.html.erb" beforeDir="false" afterPath="$PROJECT_DIR$/app/views/records/index.html.erb" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -35,6 +40,13 @@
       <entry key="_/home/joigs/codes/RoR/registro" value="2uk5Knpd3fAhr42UhgfcLfalKfR" />
     </persistenceIdMap>
   </component>
+  <component name="FileTemplateManagerImpl">
+    <option name="RECENT_TEMPLATES">
+      <list>
+        <option value="JavaScript File" />
+      </list>
+    </option>
+  </component>
   <component name="Git.Settings">
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
@@ -61,7 +73,7 @@
     "RunOnceActivity.ruby.rubocop.migration.global.runOnSaveToExternalFormatter": "true",
     "RunOnceActivity.typescript.service.memoryLimit.init": "true",
     "codeWithMe.voiceChat.enabledByDefault": "false",
-    "com.intellij.lang.ruby.rbs.tools.collection.workspace.sync.RbsCollectionUpdateProjectActivity#LAST_UPDATE_TIMESTAMP": "1790799222131",
+    "com.intellij.lang.ruby.rbs.tools.collection.workspace.sync.RbsCollectionUpdateProjectActivity#LAST_UPDATE_TIMESTAMP": "1796215982040",
     "git-widget-placeholder": "background",
     "last_opened_file_path": "/home/joigs/codes/RoR/registro/app/models/fotos_melon",
     "node.js.detected.package.eslint": "true",
@@ -369,7 +381,17 @@
       <workItem from="1788454046297" duration="4631000" />
       <workItem from="1788458949185" duration="9000" />
       <workItem from="1788873103882" duration="2884000" />
-      <workItem from="1790799163555" duration="1954000" />
+      <workItem from="1790799163555" duration="2438000" />
+      <workItem from="1790858935811" duration="83000" />
+      <workItem from="1790879398233" duration="603000" />
+      <workItem from="1791390062321" duration="1197000" />
+      <workItem from="1791396871703" duration="7000" />
+      <workItem from="1793037933894" duration="4860000" />
+      <workItem from="1793109073438" duration="23000" />
+      <workItem from="1793389605498" duration="799000" />
+      <workItem from="1793641950679" duration="22000" />
+      <workItem from="1796064742861" duration="1509000" />
+      <workItem from="1796215923464" duration="9044000" />
     </task>
     <servers />
   </component>

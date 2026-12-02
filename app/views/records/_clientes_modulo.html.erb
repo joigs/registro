@@ -1,0 +1,46 @@
+<% total_uf  = filas.sum(0.to_d) { |f| f[:uf] } %>
+<% total_clp = filas.sum(0.to_d) { |f| f[:clp] } %>
+<% total_cnt = filas.sum { |f| f[:cnt] } %>
+<% td = "py-2 border border-gray-300 dark:border-slate-600" %>
+
+<table class="w-full text-sm border-collapse">
+  <thead>
+  <tr>
+    <th class="<%= td %>">Cliente</th>
+    <th class="<%= td %> text-center">Total</th>
+    <th class="<%= td %> text-center">N° Servicios</th>
+  </tr>
+  </thead>
+  <tbody>
+  <% if filas.empty? %>
+    <tr><td colspan="3" class="<%= td %> text-center text-gray-500 dark:text-gray-400">Sin ventas en este período</td></tr>
+  <% end %>
+  <% filas.each do |f| %>
+    <tr>
+      <td class="<%= td %> align-top">
+        <% if f[:hijos].any? %>
+          <details>
+            <summary class="cursor-pointer select-none"><%= f[:nombre] %></summary>
+            <ul class="mt-2 ml-4 list-disc">
+              <% f[:hijos].each do |h| %>
+                <li><%= h[:nombre] %>: <%= fmt_uf.(h[:uf]) %> UF (<%= fmt_clp_i.(h[:clp]) %> CLP) - <%= h[:cnt] %> servicios</li>
+              <% end %>
+            </ul>
+          </details>
+        <% else %>
+          <%= f[:nombre] %>
+        <% end %>
+      </td>
+      <td class="<%= td %> text-center font-medium"><%= fmt_uf.(f[:uf]) %> UF (<%= fmt_clp_i.(f[:clp]) %> CLP)</td>
+      <td class="<%= td %> text-center font-medium"><%= f[:cnt] %></td>
+    </tr>
+  <% end %>
+  </tbody>
+  <tfoot>
+  <tr class="bg-gray-50 dark:bg-slate-800 font-semibold">
+    <td class="<%= td %>">Total</td>
+    <td class="<%= td %> text-center"><%= fmt_uf.(total_uf) %> UF (<%= fmt_clp_i.(total_clp) %> CLP)</td>
+    <td class="<%= td %> text-center"><%= total_cnt %></td>
+  </tr>
+  </tfoot>
+</table>

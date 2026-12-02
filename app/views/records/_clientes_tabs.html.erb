@@ -1,0 +1,11 @@
+<div class="mb-4" style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+  <% (["Todos"] + @clientes_por_modulo.keys).each do |label| %>
+    <div tabindex="0"
+         data-clientes-tabs-target="tab" data-tab="<%= label.parameterize %>"
+         data-action="click->clientes-tabs#select keydown.enter->clientes-tabs#select"
+         style="flex: 0 0 auto; display: inline-block;"
+         class="px-4 py-1.5 rounded-md text-sm whitespace-nowrap border border-gray-300 dark:border-slate-600 cursor-pointer select-none">
+      <%= label %>
+    </div>
+  <% end %>
+</div>

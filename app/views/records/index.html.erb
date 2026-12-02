@@ -468,8 +468,9 @@
       </ul>
     </section>
 
-    <section class="bg-white dark:bg-slate-900 rounded-lg shadow border border-gray-200 dark:border-slate-700 p-6">
+    <section data-controller="clientes-tabs" class="bg-white dark:bg-slate-900 rounded-lg shadow border border-gray-200 dark:border-slate-700 p-6">
       <h2 class="text-2xl font-semibold mb-4">Clientes (año completo)</h2>
+      <%= render "records/clientes_tabs" %>
 
       <% max_month = @max_month || (@year.to_i == Date.current.year ? Date.current.month : 12) %>
       <% ufs_map = (@uf_map || {}).presence ||
@@ -497,10 +498,11 @@
       <% mov_m_mand = @movilidad_month_mandante || {} %>
       <% mov_m_emp  = @empresa_month_movilidad || {} %>
 
-      <table class="w-full text-sm border-collapse">
-        <thead>
-        <tr>
-          <th class="py-2 border border-gray-300 dark:border-slate-600">Cliente</th>
+      <div data-clientes-tabs-target="panel" data-tab="todos">
+        <table class="w-full text-sm border-collapse">
+          <thead>
+          <tr>
+            <th class="py-2 border border-gray-300 dark:border-slate-600">Cliente</th>
           <th class="py-2 border border-gray-300 dark:border-slate-600 text-center">Total</th>
           <th class="py-2 border border-gray-300 dark:border-slate-600 text-center">N° Servicios</th>
         </tr>
@@ -635,14 +637,20 @@
           </tr>
         <% end %>
         </tbody>
-      </table>
+        </table>
+      </div>
+
+      <% @clientes_por_modulo.each do |mod, filas| %>
+        <div data-clientes-tabs-target="panel" data-tab="<%= mod.parameterize %>" hidden>
+          <%= render "records/clientes_modulo", filas: filas, fmt_uf: fmt_uf, fmt_clp_i: fmt_clp_i %>
+        </div>
+      <% end %>
     </section>
 
+    <div style="height: 1.5rem;"></div>
   </main>
 
 <% else %>
-
-
   <% uf_clp     = ->uf { "#{fmt_uf[uf]} UF (#{fmt_clp_i[uf.to_d * @uf]} CLP)" } %>
   <% mods_full = {
     "Transporte Vertical"        => [@vertical_total_uf, @vertical_daily_uf, @vertical_day_company],
@@ -932,10 +940,14 @@
   </section>
 
 
-  <section class="bg-white dark:bg-slate-900 rounded-lg shadow border border-gray-200 dark:border-slate-700 p-6">
+  <section data-controller="clientes-tabs" class="bg-white dark:bg-slate-900 rounded-lg shadow border border-gray-200 dark:border-slate-700 p-6">
     <h2 class="text-2xl font-semibold mb-4">Clientes (mes completo)</h2>
+    <%= render "records/clientes_tabs" %>
 
-    <table class="w-full text-sm border-collapse">
+
+
+    <div data-clientes-tabs-target="panel" data-tab="todos">
+      <table class="w-full text-sm border-collapse">
       <thead>
       <tr>
         <th class="py-2 border border-gray-300 dark:border-slate-600">Cliente</th>
@@ -1011,8 +1023,16 @@
         </tr>
       <% end %>
       </tbody>
-    </table>
+      </table>
+    </div>
+
+    <% @clientes_por_modulo.each do |mod, filas| %>
+      <div data-clientes-tabs-target="panel" data-tab="<%= mod.parameterize %>" hidden>
+        <%= render "records/clientes_modulo", filas: filas, fmt_uf: fmt_uf, fmt_clp_i: fmt_clp_i %>
+      </div>
+    <% end %>
   </section>
 
+  <div style="height: 1.5rem;"></div>
 </main>
 <% end %>

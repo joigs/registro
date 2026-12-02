@@ -136,6 +136,8 @@ class RecordsController < ApplicationController
       @mandante_names                 = {}
       empresas_por_mandante_all       = Hash.new { |h,k| h[k] = [] }
       emp_to_mandante_all             = {}
+      mov_hijos_m   = Hash.new { |h, rut| h[rut] = Hash.new { |h2, emp| h2[emp] = Hash.new(0.to_d) } }
+      mov_hijos_cnt = Hash.new { |h, rut| h[rut] = Hash.new(0) }
 
       (1..@max_month).each do |mm|
         iva_row = Iva.find_by(year: @year, month: mm) ||
@@ -314,6 +316,8 @@ SQL
           mand_rut, _mand_nom = @emp_to_mandante[empresa]
           mandante_month[mand_rut]       += uf_total
           mandante_month_count[mand_rut] += @empresa_month_count[empresa]
+          mov_hijos_m[mand_rut][empresa][mm] += uf_total.to_d
+          mov_hijos_cnt[mand_rut][empresa]   += @empresa_month_count[empresa].to_i
         end
 
         @movilidad_by_month_uf[mm]    = mandante_month.values.sum
@@ -437,12 +441,10 @@ SQL
       if cmpc_cnt_month_raw["Transporte de personal CMPC"]
         cmpc_cnt_month[cmpc_rut] = cmpc_cnt_month_raw["Transporte de personal CMPC"]
       end
-      @evaluation_month_company = rollup_uf_to_mandante_monthly_anual(
-        merge_nested_monthly_anual(
-          eval_emp_month, otros_emp_month, ald_emp_month, oxy_emp_month, cmpc_emp_month, year: @year
-        ),
-        @year
+      @evaluation_month_company_raw = merge_nested_monthly_anual(
+        eval_emp_month, otros_emp_month, ald_emp_month, oxy_emp_month, cmpc_emp_month, year: @year
       )
+      @evaluation_month_company = rollup_uf_to_mandante_monthly_anual(@evaluation_month_company_raw, @year)
 
       @evaluation_month_company_count = merge_nested_count_monthly_anual(
         eval_cnt_month,
@@ -544,8 +546,9 @@ SQL
       @movilidad_total_uf    = @movilidad_by_month_uf.values.sum
       @movilidad_total_count = @movilidad_by_month_count.values.sum
 
-  else
+      build_clientes_por_modulo_anual!(mov_hijos_m, mov_hijos_cnt)
 
+    else
     @month = (params[:month] || Date.current.month).to_i
     @days_in_month = Date.civil(@year, @month, -1).day
 
@@ -1503,6 +1506,8 @@ end
         moved << k
       end
     end
+
+      build_clientes_por_modulo_mes!
 
 
     #puts("month_by_empresa_count=#{@month_by_empresa_count.inspect} ")
@@ -2934,5 +2939,64 @@ end
     nom = ref.CerManRazonSocial.to_s.strip
     nom = ref.CerManNombre.to_s.strip if nom.blank?
     nom.presence || rut
+  end
+
+  def fila_cliente(key, uf, cnt, clp, hijos = [])
+    { nombre: display_name_for(key).to_s, uf: uf.to_d, cnt: cnt.to_i, clp: clp.to_d, hijos: hijos }
+  end
+
+  def filas_modulo(uf_por_cli, cnt_por_cli, clp_de, hijos_de = nil)
+    (uf_por_cli.keys | cnt_por_cli.keys).filter_map do |key|
+      uf  = uf_por_cli.fetch(key, 0).to_d
+      cnt = cnt_por_cli.fetch(key, 0).to_i
+      next if uf.zero? && cnt.zero?
+      fila_cliente(key, uf, cnt, clp_de.call(key, uf), hijos_de ? hijos_de.call(key) : [])
+    end
+  end
+
+  def build_clientes_por_modulo_mes!
+    clp      = ->(_key, uf) { uf.to_d * @uf }
+    sum_dias = ->(h) { (h || {}).transform_values { |per_d| per_d.values.sum } }
+
+    hijos = {}
+    (@empresa_month || {}).each do |emp, uf|
+      cnt = @empresa_month_count[emp].to_i
+      next if uf.to_d.zero? && cnt.zero?
+      rut, = @emp_to_mandante[emp]
+      (hijos[rut] ||= []) << { nombre: emp.to_s, uf: uf.to_d, cnt: cnt, clp: uf.to_d * @uf }
+    end
+
+    @clientes_por_modulo = {
+      "Movilidad" => filas_modulo(@movilidad_month_by_empresa, @movilidad_month_by_empresa_count,
+                                  clp, ->(rut) { hijos.fetch(rut, []) }),
+      "Transporte Vertical" => filas_modulo(@vertical_month_by_empresa, @vertical_month_by_empresa_count, clp),
+      "Evaluación de Competencias" => filas_modulo(sum_dias.(@evaluation_day_company),
+                                                   sum_dias.(@evaluation_day_company_count), clp)
+    }
+  end
+
+  def build_clientes_por_modulo_anual!(hijos_m, hijos_cnt)
+    clp_mes = ->(per_m) { (per_m || {}).sum(0.to_d) { |m, v| v.to_d * @uf_map[m].to_d } }
+    sum_m   = ->(h) { (h || {}).transform_values { |per_m| per_m.values.sum } }
+    clp_de  = ->(mensual) { ->(key, _uf) { clp_mes.(mensual.fetch(key, {})) } }
+
+    hijos_de = ->(rut) do
+      (hijos_m.key?(rut) ? hijos_m[rut] : {}).filter_map do |emp, per_m|
+        uf  = per_m.values.sum(0.to_d)
+        cnt = hijos_cnt.key?(rut) ? hijos_cnt[rut][emp].to_i : 0
+        next if uf.zero? && cnt.zero?
+        { nombre: emp.to_s, uf: uf, cnt: cnt, clp: clp_mes.(per_m) }
+      end
+    end
+
+    @clientes_por_modulo = {
+      "Movilidad" => filas_modulo(sum_m.(@movilidad_month_mandante), sum_m.(@movilidad_month_mandante_count),
+                                  clp_de.(@movilidad_month_mandante), hijos_de),
+      "Transporte Vertical" => filas_modulo(sum_m.(@vertical_month_company), sum_m.(@vertical_month_company_count),
+                                            clp_de.(@vertical_month_company)),
+      "Evaluación de Competencias" => filas_modulo(sum_m.(@evaluation_month_company_raw),
+                                                   sum_m.(@evaluation_month_company_count),
+                                                   clp_de.(@evaluation_month_company_raw))
+    }
   end
 end
