@@ -136,136 +136,16 @@ class RecordsController < ApplicationController
       @mandante_names                 = {}
       empresas_por_mandante_all       = Hash.new { |h,k| h[k] = [] }
       emp_to_mandante_all             = {}
+      mov_hijos_m   = Hash.new { |h, rut| h[rut] = Hash.new { |h2, emp| h2[emp] = Hash.new(0.to_d) } }
+      mov_hijos_cnt = Hash.new { |h, rut| h[rut] = Hash.new(0) }
 
       (1..@max_month).each do |mm|
-        iva_row = Iva.find_by(year: @year, month: mm) ||
-          Iva.where("DATE(CONCAT(year,'-',month,'-01')) <= ?", Date.new(@year, mm, 1) << 1)
-             .order(year: :desc, month: :desc).first ||
-          Iva.order(year: :desc, month: :desc).first
-        uf_m = BigDecimal(iva_row.valor.to_s)
+        uf_m = BigDecimal(iva_row_para(@year, mm).valor.to_s)
 
         fecha_ini = Date.new(@year, mm, 1)
         fecha_fin = Date.civil(@year, mm, -1)
 
-        checklists = SecondaryModels::CertChkLstExternal
-                       .joins("JOIN CertActivo ON CertActivo.CertActivoId = CertChkLst.CertActivoId")
-                       .joins("JOIN CerMan      ON CerMan.CerManRut      = CertActivo.CerManRut")
-                       .joins(<<~SQL)
-LEFT JOIN Valor
-       ON Valor.CerManRut            = CertActivo.CerManRut
-      AND Valor.CertActivoATrabId    = CertActivo.CertActivoATrabId
-      AND Valor.CertClasePlantillaId = CertActivo.CertClasePlantillaId
-      AND (
-           (CertChkLst.CertChkLstReIns = 1 AND Valor.ValorTipoInspec = 2) OR
-           (IFNULL(CertChkLst.CertChkLstReIns,0) = 0 AND Valor.ValorTipoInspec = 1)
-          )
-SQL
-                       .where("CertChkLst.CertChkLstFchFac BETWEEN ? AND ?", fecha_ini, fecha_fin)
-                       .where("COALESCE(CertChkLst.CertChkLstSinCosto,0) = 0")
-                       .select(
-                         "CertChkLst.*",
-                         "CertActivo.CertActivoId",
-                         "CertActivo.CertActivoNro",
-                         "CertActivo.CertActivoNombre",
-                         "CertActivo.ActivoPadre",
-                         "CertActivo.CertClasePlantillaId",
-                         "CertActivo.CertActivoATrabId",
-                         "CertActivo.CertTipoActId",
-                         "CerMan.CerManRut",
-                         "CerMan.CerManNombre",
-                         "CerMan.CerManRutN",
-                         "CerMan.CerManRazonSocial",
-                         "COALESCE(SUM(CASE
-   WHEN Valor.ValorMoneda = 1
-        THEN Valor.ValorValor * #{uf_m}
-   WHEN Valor.ValorMoneda = 2
-        THEN IF(CertChkLst.CertChkLstIndividual = 1,
-                Valor.ValorValorSolo ,
-                Valor.ValorValor      )
-   ELSE 0
- END),0) AS monto_checklist"
-                       )
-                       .group(
-                         "CertChkLst.CertChkLstId, CertActivo.CertActivoId, CertActivo.ActivoPadre,
- CertActivo.CertClasePlantillaId, CertActivo.CertActivoATrabId,
- CertActivo.CertTipoActId, CerMan.CerManRut,  CerMan.CerManRutN, CerMan.CerManRazonSocial, CertChkLst.CertChkLstIndividual"
-                       )
-
-        require "set"
-        parent_ids = checklists.map(&:ActivoPadre).map(&:to_i).reject(&:zero?).uniq
-        parent_info = {}
-        unless parent_ids.empty?
-          SecondaryModels::CertActivoExternal
-            .where(CertActivoId: parent_ids)
-            .pluck(:CertActivoId, :CertActivoNro, :CertActivoNombre,
-                   :CertActivoATrabId, :CertClasePlantillaId, :CertTipoActId)
-            .each do |id, nro, nombre, atrab, plantilla, tipo|
-            parent_info[id] = {
-              patente:   [nro, nombre].map { _1.to_s.strip }.reject(&:blank?).first || id.to_s,
-              atrab:     atrab,
-              plantilla: plantilla,
-              tipo_act:  tipo
-            }
-          end
-        end
-
-        parents_by_orig = Set.new
-        checklists.each do |row|
-          if row.CertActivoId.to_i == row.ActivoPadre.to_i && !row.ActivoPadre.to_i.zero?
-            parents_by_orig << [row.ActivoPadre.to_i, row.CertChkLstFch&.to_date]
-          end
-        end
-
-        per_padre_rows      = {}
-        individual_children = []
-
-        checklists.each do |row|
-          pid = row.ActivoPadre.to_i
-
-          next if pid.zero? && !row.CertChkLstIndividual
-
-          orig_day = row.CertChkLstFch&.to_date
-          key      = [pid, orig_day]
-
-          if row.CertChkLstIndividual
-            individual_children << row
-            next
-          end
-
-          if row.CertActivoId.to_i == pid
-            if per_padre_rows.key?(key)
-              existing = per_padre_rows[key]
-
-              if existing.CertChkLstReIns != row.CertChkLstReIns
-                individual_children << row
-              else
-                if row.CertChkLstReIns
-                  individual_children << row
-                else
-                  per_padre_rows[key] = row
-                end
-              end
-            else
-              per_padre_rows[key] = row
-            end
-          else
-            if row.CertChkLstIndividual && parents_by_orig.include?(key)
-              individual_children << row
-            end
-          end
-        end
-
-        per_padre_rows.each_value do |row|
-          next if row.CertChkLstIndividual == 1
-          info = parent_info[row.ActivoPadre.to_i]
-          next unless info
-          row.define_singleton_method(:patente_considerada) { info[:patente] }
-          row.CertActivoATrabId    = info[:atrab]
-          row.CertClasePlantillaId = info[:plantilla]
-          row.CertTipoActId        = info[:tipo_act]
-        end
-
-        rows_ok = per_padre_rows.values + individual_children
+        rows_ok = movilidad_rows_ok(fecha_ini, fecha_fin, uf_m)
 
 
         @empresa_month_count = Hash.new(0)
@@ -314,6 +194,8 @@ SQL
           mand_rut, _mand_nom = @emp_to_mandante[empresa]
           mandante_month[mand_rut]       += uf_total
           mandante_month_count[mand_rut] += @empresa_month_count[empresa]
+          mov_hijos_m[mand_rut][empresa][mm] += uf_total.to_d
+          mov_hijos_cnt[mand_rut][empresa]   += @empresa_month_count[empresa].to_i
         end
 
         @movilidad_by_month_uf[mm]    = mandante_month.values.sum
@@ -437,12 +319,10 @@ SQL
       if cmpc_cnt_month_raw["Transporte de personal CMPC"]
         cmpc_cnt_month[cmpc_rut] = cmpc_cnt_month_raw["Transporte de personal CMPC"]
       end
-      @evaluation_month_company = rollup_uf_to_mandante_monthly_anual(
-        merge_nested_monthly_anual(
-          eval_emp_month, otros_emp_month, ald_emp_month, oxy_emp_month, cmpc_emp_month, year: @year
-        ),
-        @year
+      @evaluation_month_company_raw = merge_nested_monthly_anual(
+        eval_emp_month, otros_emp_month, ald_emp_month, oxy_emp_month, cmpc_emp_month, year: @year
       )
+      @evaluation_month_company = rollup_uf_to_mandante_monthly_anual(@evaluation_month_company_raw, @year)
 
       @evaluation_month_company_count = merge_nested_count_monthly_anual(
         eval_cnt_month,
@@ -544,8 +424,9 @@ SQL
       @movilidad_total_uf    = @movilidad_by_month_uf.values.sum
       @movilidad_total_count = @movilidad_by_month_count.values.sum
 
-  else
+      build_clientes_por_modulo_anual!(mov_hijos_m, mov_hijos_cnt)
 
+    else
     @month = (params[:month] || Date.current.month).to_i
     @days_in_month = Date.civil(@year, @month, -1).day
 
@@ -645,11 +526,7 @@ SQL
 
     require "set"
 
-    iva_row = Iva.find_by(year: @year, month: @month) ||
-      Iva.where("DATE(CONCAT(year,'-',month,'-01')) <= ?", Date.new(@year, @month, 1) << 1)
-         .order(year: :desc, month: :desc).first ||
-      Iva.order(year: :desc, month: :desc).first
-
+    iva_row = iva_row_para(@year, @month)
 
     @uf = BigDecimal(iva_row.valor.to_s)
 
@@ -657,247 +534,13 @@ SQL
     fecha_fin = Date.civil(@year, @month, -1)
 
 
-
-    checklists = SecondaryModels::CertChkLstExternal
-                   .joins("JOIN CertActivo ON CertActivo.CertActivoId = CertChkLst.CertActivoId")
-                   .joins("JOIN CerMan      ON CerMan.CerManRut      = CertActivo.CerManRut")
-                   .joins(<<~SQL)
-LEFT JOIN Valor
-       ON Valor.CerManRut            = CertActivo.CerManRut
-      AND Valor.CertActivoATrabId    = CertActivo.CertActivoATrabId
-      AND Valor.CertClasePlantillaId = CertActivo.CertClasePlantillaId
-      AND (
-           (CertChkLst.CertChkLstReIns = 1 AND Valor.ValorTipoInspec = 2) OR
-           (IFNULL(CertChkLst.CertChkLstReIns,0) = 0 AND Valor.ValorTipoInspec = 1)
-          )
-SQL
-                   .where("CertChkLst.CertChkLstFchFac BETWEEN ? AND ?", fecha_ini, fecha_fin)
-                   .where("COALESCE(CertChkLst.CertChkLstSinCosto,0) = 0")
-                   .select(
-                     "CertChkLst.*",
-                     "CertActivo.CertActivoId",
-                     "CertActivo.CertActivoNro",
-                     "CertActivo.CertActivoNombre",
-                     "CertActivo.ActivoPadre",
-                     "CertActivo.CertClasePlantillaId",
-                     "CertActivo.CertActivoATrabId",
-                     "CertActivo.CertTipoActId",
-                     "CerMan.CerManRut",
-                     "CerMan.CerManNombre",
-                     "CerMan.CerManRutN",
-                     "CerMan.CerManRazonSocial",
-                     "COALESCE(SUM(CASE
-   WHEN Valor.ValorMoneda = 1
-        THEN Valor.ValorValor * #{@uf}
-   WHEN Valor.ValorMoneda = 2
-        THEN IF(CertChkLst.CertChkLstIndividual = 1,
-                Valor.ValorValorSolo ,
-                Valor.ValorValor      )
-   ELSE 0
- END),0) AS monto_checklist"
-                   )
-                   .group(
-                     "CertChkLst.CertChkLstId, CertActivo.CertActivoId, CertActivo.ActivoPadre,
- CertActivo.CertClasePlantillaId, CertActivo.CertActivoATrabId,
- CertActivo.CertTipoActId, CerMan.CerManRut,  CerMan.CerManRutN, CerMan.CerManRazonSocial, CertChkLst.CertChkLstIndividual"
-                   )
-
-
-
-    parent_ids = checklists.map(&:ActivoPadre).map(&:to_i).reject(&:zero?).uniq
-    parent_info = {}
-    unless parent_ids.empty?
-      SecondaryModels::CertActivoExternal
-        .where(CertActivoId: parent_ids)
-        .pluck(:CertActivoId, :CertActivoNro, :CertActivoNombre,
-               :CertActivoATrabId, :CertClasePlantillaId, :CertTipoActId)
-        .each do |id, nro, nombre, atrab, plantilla, tipo|
-        parent_info[id] = {
-          patente:   [nro, nombre].map { _1.to_s.strip }.reject(&:blank?).first || id.to_s,
-          atrab:     atrab,
-          plantilla: plantilla,
-          tipo_act:  tipo
-        }
-      end
-    end
-
-
-
-    parents_by_orig = Set.new
-    checklists.each do |row|
-      if row.CertActivoId.to_i == row.ActivoPadre.to_i && !row.ActivoPadre.to_i.zero?
-        parents_by_orig << [row.ActivoPadre.to_i, row.CertChkLstFch&.to_date]
-      end
-    end
-
-
-
-    per_padre_rows      = {}
-    individual_children = []
-
-    checklists.each do |row|
-      pid = row.ActivoPadre.to_i
-
-      next if pid.zero? && !row.CertChkLstIndividual
-
-      orig_day = row.CertChkLstFch&.to_date
-      key      = [pid, orig_day]
-
-      if row.CertChkLstIndividual
-        individual_children << row
-        next
-      end
-
-
-
-      if row.CertActivoId.to_i == pid
-        if per_padre_rows.key?(key)
-          existing = per_padre_rows[key]
-
-          if existing.CertChkLstReIns != row.CertChkLstReIns
-            individual_children << row
-          else
-            if row.CertChkLstReIns
-              individual_children << row
-            else
-              per_padre_rows[key] = row
-            end
-          end
-        else
-          per_padre_rows[key] = row
-        end
-      else
-        if row.CertChkLstIndividual && parents_by_orig.include?(key)
-          individual_children << row
-        end
-      end
-
-    end
-
-
-
-
-    per_padre_rows.each_value do |row|
-      next if row.CertChkLstIndividual == 1
-      info = parent_info[row.ActivoPadre.to_i]
-      next unless info
-
-      row.define_singleton_method(:patente_considerada) { info[:patente] }
-      row.CertActivoATrabId    = info[:atrab]
-      row.CertClasePlantillaId = info[:plantilla]
-      row.CertTipoActId        = info[:tipo_act]
-    end
-
-
-
-    rows_ok = per_padre_rows.values + individual_children
+    rows_ok = movilidad_rows_ok(fecha_ini, fecha_fin, @uf)
 
     rows_ok.select! do |row|
       date_in_selected_range?(row.CertChkLstFchFac)
     end
-    rows_ok
-      .group_by { |r| [r.CerManRut, r.CerManNombre] }
-      .each do |(rut, nombre), registros|
-
-      desgloses = registros
-                    .group_by { |r| [r.CertActivoATrabId,
-                                     r.CertClasePlantillaId,
-                                     r.CertTipoActId] }
-                    .map do |(atrab, plantilla, tipo_act), grupo|
-
-        monto =
-          if rut == 91_440_000
-            grupo.sum { |r| r.monto_checklist.to_d }
-          elsif grupo.all? { |r| r.monto_checklist.to_d == grupo.first.monto_checklist.to_d }
-            grupo.first.monto_checklist.to_d * grupo.size
-          else
-            grupo.sum { |r| r.monto_checklist.to_d }
-          end
-
-        {
-          atrab_id:     atrab,
-          plantilla_id: plantilla,
-          tipo_act_id:  tipo_act,
-          patentes:     grupo.map { |g|
-            g.respond_to?(:patente_considerada) ? g.patente_considerada : g.CertActivoNro
-          }.uniq,
-          monto:        monto.to_f
-        }
-      end
-
-
-
-    end
-
-
-
 
     flag_on = ->(v) { v == true || v == 1 || v.to_s == "1" }
-
-
-
-
-    rows_ok
-      .reject { |r| flag_on[r.CertChkLstCosto0] || flag_on[r.CertChkLstSinCosto] }
-      .group_by { |r| r.CerManNombre.to_s.strip.presence || r.CerManRut.to_s }
-      .each do |empresa_peq, filas|
-
-
-
-      filas.each do |f|
-        pat = f.respond_to?(:patente_considerada) ? f.patente_considerada : f.CertActivoNro
-        uf  = uf_from_pesos(f.monto_checklist.to_d, @uf)
-
-=begin
-        puts "   • chk=#{f.CertChkLstId.to_s.ljust(6)}  "\
-               "pat=#{pat.ljust(10)}  "\
-               "orig=#{f.CertChkLstFch}  fac=#{f.CertChkLstFchFac}  "\
-               "ind=#{f.CertChkLstIndividual ? 1 : 0}  "\
-               "reIns=#{f.CertChkLstReIns ? 1 : 0}  "\
-               "estado=#{f.CertChkLstEstado || '?'}  "\
-               "pla=#{f.CertClasePlantillaId.to_s.ljust(4)}  "\
-               "AT=#{f.CertActivoATrabId.to_s.ljust(4)}  "\
-               "$=#{sprintf('%.2f', f.monto_checklist)}  "\
-               "(#{uf.to_f} UF)"
-=end
-
-
-
-      end
-
-
-
-      des = filas
-              .group_by { |r| [r.CertActivoATrabId,
-                               r.CertClasePlantillaId,
-                               r.CertTipoActId] }
-              .map do |(atrab, pla, tipo), g|
-        {
-          atrab: atrab,
-          pla:   pla,
-          tipo:  tipo,
-          ins:   g.count { |r| !r.CertChkLstReIns },
-          reins: g.count { |r|  r.CertChkLstReIns },
-          pats:  g.map { |r|
-            r.respond_to?(:patente_considerada) ?
-              r.patente_considerada : r.CertActivoNro
-          }.uniq,
-          uf: uf_from_pesos(g.sum { |r| r.monto_checklist.to_d }, @uf)
-
-        }
-      end
-=begin
-      puts "   -- DESGLOSE EMPRESA #{empresa_peq} --"
-      des.each do |d|
-        puts "      AT=#{d[:atrab]}  Pla=#{d[:pla]}  Tipo=#{d[:tipo]}  "\
-               "Ins=#{d[:ins]}  ReIns=#{d[:reins]}  UF=#{d[:uf]}  "\
-               "Patentes: #{d[:pats].join(', ')}"
-      end
-      puts
-=end
-    end
-    #    puts "========================================================================"
-
 
 
 
@@ -1504,6 +1147,8 @@ end
       end
     end
 
+      build_clientes_por_modulo_mes!
+
 
     #puts("month_by_empresa_count=#{@month_by_empresa_count.inspect} ")
     end
@@ -1707,7 +1352,7 @@ end
     fecha = Date.parse(fecha_str) rescue nil
     return nil unless fecha
 
-    iva = Iva.find_by(year: fecha.year, month: fecha.month)
+    iva = iva_row_exacta(fecha.year, fecha.month)
     return nil unless iva
 
     (precio_uf.to_d * iva.valor.to_d).round(0, BigDecimal::ROUND_HALF_UP).to_i
@@ -2424,7 +2069,7 @@ end
   end
 
   def uf_value_for(year, month)
-    rec = Iva.find_by(year: year.to_i, month: month.to_i)
+    rec = iva_row_exacta(year, month)
     (rec&.valor || rec&.value || rec&.uf || rec&.monto).to_d
   end
 
@@ -2934,5 +2579,146 @@ end
     nom = ref.CerManRazonSocial.to_s.strip
     nom = ref.CerManNombre.to_s.strip if nom.blank?
     nom.presence || rut
+  end
+
+  def fila_cliente(key, uf, cnt, clp, hijos = [])
+    { nombre: display_name_for(key).to_s, uf: uf.to_d, cnt: cnt.to_i, clp: clp.to_d, hijos: hijos }
+  end
+
+  def filas_modulo(uf_por_cli, cnt_por_cli, clp_de, hijos_de = nil)
+    (uf_por_cli.keys | cnt_por_cli.keys).filter_map do |key|
+      uf  = uf_por_cli.fetch(key, 0).to_d
+      cnt = cnt_por_cli.fetch(key, 0).to_i
+      next if uf.zero? && cnt.zero?
+      fila_cliente(key, uf, cnt, clp_de.call(key, uf), hijos_de ? hijos_de.call(key) : [])
+    end
+  end
+
+  def build_clientes_por_modulo_mes!
+    clp      = ->(_key, uf) { uf.to_d * @uf }
+    sum_dias = ->(h) { (h || {}).transform_values { |per_d| per_d.values.sum } }
+
+    hijos = {}
+    (@empresa_month || {}).each do |emp, uf|
+      cnt = @empresa_month_count[emp].to_i
+      next if uf.to_d.zero? && cnt.zero?
+      rut, = @emp_to_mandante[emp]
+      (hijos[rut] ||= []) << { nombre: emp.to_s, uf: uf.to_d, cnt: cnt, clp: uf.to_d * @uf }
+    end
+
+    @clientes_por_modulo = {
+      "Movilidad" => filas_modulo(@movilidad_month_by_empresa, @movilidad_month_by_empresa_count,
+                                  clp, ->(rut) { hijos.fetch(rut, []) }),
+      "Transporte Vertical" => filas_modulo(@vertical_month_by_empresa, @vertical_month_by_empresa_count, clp),
+      "Evaluación de Competencias" => filas_modulo(sum_dias.(@evaluation_day_company),
+                                                   sum_dias.(@evaluation_day_company_count), clp)
+    }
+  end
+
+  def build_clientes_por_modulo_anual!(hijos_m, hijos_cnt)
+    clp_mes = ->(per_m) { (per_m || {}).sum(0.to_d) { |m, v| v.to_d * @uf_map[m].to_d } }
+    sum_m   = ->(h) { (h || {}).transform_values { |per_m| per_m.values.sum } }
+    clp_de  = ->(mensual) { ->(key, _uf) { clp_mes.(mensual.fetch(key, {})) } }
+
+    hijos_de = ->(rut) do
+      (hijos_m.key?(rut) ? hijos_m[rut] : {}).filter_map do |emp, per_m|
+        uf  = per_m.values.sum(0.to_d)
+        cnt = hijos_cnt.key?(rut) ? hijos_cnt[rut][emp].to_i : 0
+        next if uf.zero? && cnt.zero?
+        { nombre: emp.to_s, uf: uf, cnt: cnt, clp: clp_mes.(per_m) }
+      end
+    end
+
+    @clientes_por_modulo = {
+      "Movilidad" => filas_modulo(sum_m.(@movilidad_month_mandante), sum_m.(@movilidad_month_mandante_count),
+                                  clp_de.(@movilidad_month_mandante), hijos_de),
+      "Transporte Vertical" => filas_modulo(sum_m.(@vertical_month_company), sum_m.(@vertical_month_company_count),
+                                            clp_de.(@vertical_month_company)),
+      "Evaluación de Competencias" => filas_modulo(sum_m.(@evaluation_month_company_raw),
+                                                   sum_m.(@evaluation_month_company_count),
+                                                   clp_de.(@evaluation_month_company_raw))
+    }
+  end
+
+  def movilidad_checklists(fecha_ini, fecha_fin, uf)
+    SecondaryModels::CertChkLstExternal
+      .joins("JOIN CertActivo ON CertActivo.CertActivoId = CertChkLst.CertActivoId")
+      .joins("JOIN CerMan ON CerMan.CerManRut = CertActivo.CerManRut")
+      .joins(<<~SQL)
+        LEFT JOIN Valor
+               ON Valor.CerManRut            = CertActivo.CerManRut
+              AND Valor.CertActivoATrabId    = CertActivo.CertActivoATrabId
+              AND Valor.CertClasePlantillaId = CertActivo.CertClasePlantillaId
+              AND Valor.ValorTipoInspec      = IF(CertChkLst.CertChkLstReIns = 1, 2, 1)
+      SQL
+      .where("CertChkLst.CertChkLstFchFac >= ? AND CertChkLst.CertChkLstFchFac < ?", fecha_ini, fecha_fin + 1)
+      .where("COALESCE(CertChkLst.CertChkLstSinCosto,0) = 0")
+      .where("CertChkLst.CertChkLstIndividual = 1 OR (CertActivo.ActivoPadre <> 0 AND CertActivo.CertActivoId = CertActivo.ActivoPadre)")
+      .select(
+        "CertChkLst.CertChkLstId",
+        "CertChkLst.CertChkLstFch",
+        "CertChkLst.CertChkLstFchFac",
+        "CertChkLst.CertChkLstReIns",
+        "CertChkLst.CertChkLstIndividual",
+        "CertChkLst.CertChkLstCosto0",
+        "CertChkLst.CertChkLstSinCosto",
+        "CertActivo.CertActivoId",
+        "CertActivo.CertActivoNro",
+        "CertActivo.ActivoPadre",
+        "CertActivo.CertClasePlantillaId",
+        "CertActivo.CertActivoATrabId",
+        "CertActivo.CertTipoActId",
+        "CerMan.CerManRut",
+        "CerMan.CerManNombre",
+        "CerMan.CerManRutN",
+        "CerMan.CerManRazonSocial",
+        "COALESCE(SUM(CASE
+           WHEN Valor.ValorMoneda = 1 THEN Valor.ValorValor * #{uf}
+           WHEN Valor.ValorMoneda = 2 THEN IF(CertChkLst.CertChkLstIndividual = 1, Valor.ValorValorSolo, Valor.ValorValor)
+           ELSE 0
+         END),0) AS monto_checklist"
+      )
+      .group(
+        "CertChkLst.CertChkLstId, CertActivo.CertActivoId, CertActivo.ActivoPadre,
+         CertActivo.CertClasePlantillaId, CertActivo.CertActivoATrabId,
+         CertActivo.CertTipoActId, CerMan.CerManRut, CerMan.CerManRutN, CerMan.CerManRazonSocial, CertChkLst.CertChkLstIndividual"
+      )
+      .order("CertChkLst.CertChkLstId")
+  end
+
+  def movilidad_rows_ok(fecha_ini, fecha_fin, uf)
+    per_padre_rows      = {}
+    individual_children = []
+
+    movilidad_checklists(fecha_ini, fecha_fin, uf).each do |row|
+      if row.CertChkLstIndividual
+        individual_children << row
+        next
+      end
+
+      key      = [row.ActivoPadre.to_i, row.CertChkLstFch&.to_date]
+      existing = per_padre_rows[key]
+
+      if existing && (existing.CertChkLstReIns != row.CertChkLstReIns || row.CertChkLstReIns)
+        individual_children << row
+      else
+        per_padre_rows[key] = row
+      end
+    end
+
+    per_padre_rows.values + individual_children
+  end
+
+  def iva_row_exacta(year, month)
+    @iva_rows ||= {}
+    key = [year.to_i, month.to_i]
+    return @iva_rows[key] if @iva_rows.key?(key)
+    @iva_rows[key] = Iva.find_by(year: key[0], month: key[1])
+  end
+
+  def iva_row_para(year, month)
+    iva_row_exacta(year, month) ||
+      Iva.where("year < ? OR (year = ? AND month < ?)", year, year, month).order(year: :desc, month: :desc).first ||
+      Iva.order(year: :desc, month: :desc).first
   end
 end
